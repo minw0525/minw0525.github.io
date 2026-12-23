@@ -8,7 +8,7 @@ export type Drawing = Layer & { width: number; mask?: Layer };
 export type Metrics = { ascender: number; descender: number; xHeight: number; capHeight: number };
 export type Master = Metrics & { id: string; name: string; glyphs: Record<string, Drawing> };
 export type Glyph = Drawing & { id: string; name: string; unicodes: number[] };
-export type Project = { id: string; name: string; style: string; upm: number; ascender: number; descender: number; xHeight: number; capHeight: number; glyphs: Glyph[]; activeGlyph: string; masters?: Master[]; activeMaster?: string; defaultMasterName?: string; editMask?: boolean; maskVisible?: boolean; visibleMasters?: string[] };
+export type Project = { guides?: { axis: 'x' | 'y'; value: number }[]; id: string; name: string; style: string; upm: number; ascender: number; descender: number; xHeight: number; capHeight: number; glyphs: Glyph[]; activeGlyph: string; masters?: Master[]; activeMaster?: string; defaultMasterName?: string; editMask?: boolean; maskVisible?: boolean; visibleMasters?: string[] };
 export function createGlyph(name: string, unicodes: number[] = []): Glyph { return { id: newId(), name, unicodes, width: 600, contours: [] }; }
 export function createProject(name = 'Unititled', demo = false): Project {
   const glyph = createGlyph(demo ? 'o' : 'A', [demo ? 0x6f : 0x41]);

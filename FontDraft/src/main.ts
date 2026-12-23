@@ -23,7 +23,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   <main>
     <aside class="glyphs"><span class="section-label">글리프</span><button id="add-glyph" aria-label="글리프 추가">+</button><div id="glyph-list"></div></aside>
     <div class="editor-column"><section class="workspace" aria-label="글리프 편집기">
-      <label class="text-run-bar"><span>문자열</span><input id="text-run" aria-label="편집 문자열" placeholder="편집할 문자열" maxlength="200" /></label><button id="mobile-add-glyph" aria-label="글리프 추가">+</button><div id="annotation-notes"></div><svg id="canvas" role="application" aria-label="글리프 캔버스" tabindex="0"><g id="guides"></g><g id="drawing"></g><g id="preview"></g><g id="controls"></g><g id="annotations"></g><g id="brush-cursor"></g><rect id="marquee" hidden /></svg>
+      <label class="text-run-bar"><span>문자열</span><input id="text-run" aria-label="편집 문자열" placeholder="편집할 문자열" maxlength="200" /></label><button id="mobile-add-glyph" aria-label="글리프 추가">+</button><div id="annotation-notes"></div><svg id="canvas" role="application" aria-label="글리프 캔버스" tabindex="0"><g id="guides"></g><g id="drawing"></g><g id="preview"></g><g id="controls"></g><g id="annotations"></g><g id="brush-cursor"></g><rect id="marquee" hidden /><g id="view-rulers"></g></svg>
       <div class="toolbar"><button id="select-tool" class="active" title="선택" aria-label="선택" aria-pressed="true">↖</button><button id="pen-tool" title="펜" aria-label="펜" aria-pressed="false">♢</button><button id="brush-tool" title="브러시" aria-label="브러시" aria-pressed="false">●</button><button id="eraser-tool" title="지우개" aria-label="지우개" aria-pressed="false">▱</button><button id="rectangle-tool" title="사각형" aria-label="사각형" aria-pressed="false">□</button><button id="ellipse-tool" title="타원" aria-label="타원" aria-pressed="false">○</button><button id="knife-tool" title="나이프" aria-label="나이프" aria-pressed="false">╱</button><button id="overlap-tool" title="오버랩" aria-label="오버랩" aria-pressed="false">⋈</button><button id="annotation-tool" title="주석" aria-label="주석" aria-pressed="false">✎</button><button id="pan-tool" title="화면 이동" aria-label="화면 이동" aria-pressed="false">✥</button><span></span><button id="undo" title="실행 취소" aria-label="실행 취소">↶</button><button id="redo" title="다시 실행" aria-label="다시 실행">↷</button></div>
       <button id="finish-pen" hidden>열린 경로 완료</button>
       <button id="modifier" aria-label="Shift modifier" aria-pressed="false"><span>⇧</span><small>Shift</small></button><button id="option-modifier" aria-label="Opt modifier" aria-pressed="false"><span>⌥</span><small>Opt</small></button><button id="command-modifier" aria-label="Cmd modifier" aria-pressed="false"><span>⌘</span><small>Cmd</small></button>
@@ -97,10 +97,21 @@ const modifierPointers = new Map<number, { x: number; y: number; time: number; u
 const optionPointers = new Map<number, { x: number; y: number; time: number; used: boolean }>();
 const option = () => keyOption || optionLocked || optionPointers.size > 0;
 const modifier = () => keyModifier || modifierLocked || modifierPointers.size > 0;
-type Snapshot = { contours: Contour[]; annotations: Annotation[]; width: number; other?: Layer; otherExpected?: string };
+type Snapshot = { order?: number; contours: Contour[]; annotations: Annotation[]; width: number; other?: Layer; otherExpected?: string };
 let undo: Snapshot[] = [], redo: Snapshot[] = [];
 const histories = new Map<string, { undo: Snapshot[]; redo: Snapshot[] }>();
 const annotations = () => currentLayer().annotations ?? [];
+type Guide = NonNullable<Project['guides']>[number];
+type GuideSnapshot = { order: number; guides: Guide[] };
+const guideHistories = new WeakMap<Project, { undo: GuideSnapshot[]; redo: GuideSnapshot[] }>();
+let historyOrder = 0;
+function guideHistory() {
+  let stack = guideHistories.get(project);
+  if (!stack) { stack = { undo: [], redo: [] }; guideHistories.set(project, stack); }
+  return stack;
+}
+function canUndo() { return !!(undo.length || guideHistory().undo.length); }
+function canRedo() { return !!(redo.length || guideHistory().redo.length); }
 const snapshot = (): Snapshot => structuredClone({ contours, annotations: annotations(), width: currentDrawing().width });
 let cancelAnnotationDrag: (() => void) | null = null;
 const touches = new Map<number, Point>();
@@ -163,6 +174,7 @@ function cancelStroke(all = false) {
   render();
 }
 function render() {
+  renderRulers();
   if (!gesture && strokes[0]?.result) queueMicrotask(processStrokes);
   const busy = strokes.length > 0;
   $<HTMLElement>('app-menus').inert = busy;
@@ -319,10 +331,11 @@ function commit(before: Contour[], beforeAnnotations = structuredClone(annotatio
   roundNodes(contours);
   const previous = { contours: before, annotations: beforeAnnotations, width: beforeWidth };
   if (JSON.stringify(previous) === JSON.stringify({ contours, annotations: annotations(), width: currentDrawing().width })) return;
-  undo.push(previous); if (undo.length > 100) undo.shift(); redo.length = 0;
+  undo.push({ ...previous, order: ++historyOrder }); if (undo.length > 100) undo.shift(); redo.length = 0; guideHistory().redo.length = 0;
   persist();
 }
 function cancel() {
+  rulerDrag = null;
   cancelAnnotationDrag?.();
   if (gesture) {
     contours = gesture.before; selected = gesture.selection; selectedSegments = gesture.segments ?? new Set(); selectedHandles = gesture.handles ?? new Set();
@@ -339,10 +352,19 @@ function history(back: boolean) {
   if (penDraft) { penDraft = null; render(); return; }
   const source = back ? undo : redo, target = back ? redo : undo;
   const next = source.at(-1);
+  const shared = guideHistory();
+  const guides = back ? shared.undo : shared.redo;
+  const entry = guides.at(-1);
+  if (entry && entry.order > (next?.order ?? 0)) {
+    guides.pop();
+    (back ? shared.redo : shared.undo).push({ order: ++historyOrder, guides: project.guides ?? [] });
+    project.guides = entry.guides;
+    persist(); render(); return;
+  }
   const otherLayer = (): Layer => project.editMask ? { contours: currentDrawing().contours, annotations: currentDrawing().annotations ?? [] } : { contours: currentDrawing().mask?.contours ?? [], annotations: currentDrawing().mask?.annotations ?? [] };
   if (next?.otherExpected && next.otherExpected !== JSON.stringify(otherLayer())) { message = '전환 후 반대 레이어가 편집되었습니다. 그 편집을 먼저 되돌려 주세요.'; render(); return; }
   const previous = source.pop();
-  if (previous) { target.push({ ...snapshot(), ...(previous.other ? { other: structuredClone(otherLayer()), otherExpected: JSON.stringify({ contours: previous.other.contours, annotations: previous.other.annotations ?? [] }) } : {}) }); if (previous.other) { if (project.editMask) { currentDrawing().contours = previous.other.contours; currentDrawing().annotations = previous.other.annotations; } else currentDrawing().mask = previous.other; } contours = previous.contours; currentLayer().annotations = previous.annotations; if (!project.editMask) currentDrawing().width = previous.width; persist(); }
+  if (previous) { target.push({ ...snapshot(), order: ++historyOrder, ...(previous.other ? { other: structuredClone(otherLayer()), otherExpected: JSON.stringify({ contours: previous.other.contours, annotations: previous.other.annotations ?? [] }) } : {}) }); if (previous.other) { if (project.editMask) { currentDrawing().contours = previous.other.contours; currentDrawing().annotations = previous.other.annotations; } else currentDrawing().mask = previous.other; } contours = previous.contours; currentLayer().annotations = previous.annotations; if (!project.editMask) currentDrawing().width = previous.width; persist(); }
   render();
 }
 function removeSelection() {
@@ -422,7 +444,7 @@ function finishDraw(g: Gesture, end: Point) {
   }
 }
 function zoom(factor: number, anchor: Point) {
-  if (gesture || pinch) return;
+  if (gesture || pinch || rulerDrag) return;
   const p = glyphPoint(anchor, view);
   view.scale = Math.max(0.15, Math.min(8, view.scale * factor));
   view.x = anchor.x - p.x * view.scale; view.y = anchor.y + p.y * view.scale;
@@ -434,8 +456,56 @@ function beginPinch() {
   pinch = { center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.max(1, distance(a, b)), view: { ...view } };
 }
 
+let rulerDrag: (Guide & { pointer: number; index: number; offset: number }) | null = null;
+function renderRulers() {
+  const w = canvas.clientWidth, h = canvas.clientHeight, size = 24;
+  const raw = 80 / view.scale, power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map(n => n * power).find(n => n >= raw)!;
+  let html = '';
+  for (const g of [...(project.guides ?? []).filter((_, i) => i !== rulerDrag?.index), ...(rulerDrag ? [rulerDrag] : [])]) {
+    const p = g.axis === 'x' ? view.x + g.value * view.scale : view.y - g.value * view.scale;
+    html += `<line class="user-guide" x1="${g.axis === 'x' ? p : size}" y1="${g.axis === 'y' ? p : size}" x2="${g.axis === 'x' ? p : w}" y2="${g.axis === 'y' ? p : h}"/>`;
+  }
+  html += `<rect class="ruler-surface" data-ruler="y" x="24" width="${Math.max(0,w-24)}" height="24"/><rect class="ruler-surface" data-ruler="x" y="24" width="24" height="${Math.max(0,h-24)}"/>`;
+  for (const axis of ['x', 'y'] as const) {
+    const min = axis === 'x' ? (size - view.x) / view.scale : (view.y - h) / view.scale;
+    const max = axis === 'x' ? (w - view.x) / view.scale : (view.y - size) / view.scale;
+    for (let n = Math.ceil(min / step) * step; n <= max; n += step) {
+      const p = axis === 'x' ? view.x + n * view.scale : view.y - n * view.scale;
+      html += axis === 'x' ? `<path d="M${p} 18v6"/><text x="${p+3}" y="12">${Math.round(n)}</text>` : `<path d="M18 ${p}h6"/><text transform="translate(11 ${p-3}) rotate(-90)">${Math.round(n)}</text>`;
+    }
+  }
+  $('view-rulers').innerHTML = html + '<rect class="ruler-corner" width="24" height="24"/>';
+}
+function finishGuide(point: Point) {
+  const drag = rulerDrag!;
+  rulerDrag = null;
+  const inside = point.x >= 0 && point.y >= 0 && point.x < canvas.clientWidth && point.y < canvas.clientHeight;
+  const onRuler = point.x <= 24 || point.y <= 24;
+  const before = project.guides ?? [];
+  const value = Math.round(glyphPoint(point, view)[drag.axis] + drag.offset);
+  if (inside && (onRuler ? drag.index >= 0 : before[drag.index]?.value !== value)) {
+    const next = before.slice();
+    if (onRuler) next.splice(drag.index, 1);
+    else next[drag.index < 0 ? next.length : drag.index] = { axis: drag.axis, value };
+    const stack = guideHistory();
+    stack.undo.push({ order: ++historyOrder, guides: before });
+    if (stack.undo.length > 100) stack.undo.shift();
+    stack.redo.length = 0; redo.length = 0;
+    project.guides = next;
+    persist();
+  }
+  render();
+}
+
 canvas.addEventListener('pointerdown', e => {
   if (e.button !== 0 && e.button !== 1) return;
+  const axis = (e.target as Element).getAttribute('data-ruler') as Guide['axis'] | null;
+  if (axis && e.button === 0 && !gesture && !rulerDrag && !strokes.length && !pinch) {
+    e.preventDefault(); canvas.setPointerCapture(e.pointerId);
+    rulerDrag = { pointer: e.pointerId, axis, value: Math.round(glyphPoint(local(e), view)[axis]), index: -1, offset: 0 };
+    return;
+  }
   if (runLayout()[activeSlot]?.glyph?.id !== project.activeGlyph && tool !== 'select' && tool !== 'pan') return;
   e.preventDefault(); if (e.pointerType !== 'touch') canvas.focus({ preventScroll: true });
   const point = local(e);
@@ -463,6 +533,18 @@ canvas.addEventListener('pointerdown', e => {
     if (index >= 0) { const h = handles[index]; gesture = { id: e.pointerId, start: point, before: structuredClone(contours), selection: new Set(selected), segments: new Set(selectedSegments), handles: new Set(selectedHandles), view: { ...view }, hit: null, additive: false, moved: false, kind: 'free', free: { index, pivot: h.pivot, start: glyphPoint(point, view) } }; return; }
   }
   const hit = pan || contourBox || tool !== 'select' ? null : (visibleHit(point, selected) ?? segmentHit(contours, glyphPoint(point, view), 10 / view.scale));
+  if (!pan && !contourBox && tool === 'select' && !hit && !strokes.length) {
+    const pos = glyphPoint(point, view);
+    let best = 8;
+    for (const [index, guide] of (project.guides ?? []).entries()) {
+      const offset = guide.value - pos[guide.axis], distance = Math.abs(offset * view.scale);
+      if (distance <= best) {
+        best = distance;
+        rulerDrag = { ...guide, pointer: e.pointerId, index, offset };
+      }
+    }
+    if (rulerDrag) { lastTap = null; return; }
+  }
   const beforeSelection = new Set(selected), beforeSegments = new Set(selectedSegments), beforeHandles = new Set(selectedHandles), additive = modifier() || e.shiftKey;
   const slot = !pan && !contourBox && tool === 'select' ? slotAt(point) : -1;
   if (!hit && slot >= 0 && (slot !== activeSlot || !runLayout()[slot]?.glyph)) {
@@ -538,6 +620,10 @@ canvas.addEventListener('pointermove', e => {
     const start = touchTap?.starts.get(e.pointerId);
     if (start && distance(start, point) > 10) touchTap!.valid = false;
   }
+  if (rulerDrag?.pointer === e.pointerId) {
+    rulerDrag.value = Math.round(glyphPoint(point, view)[rulerDrag.axis] + rulerDrag.offset);
+    renderRulers(); return;
+  }
   if (pinch && touches.size >= 2) {
     const [a, b] = [...touches.values()], anchor = glyphPoint(pinch.center, pinch.view);
     const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
@@ -590,6 +676,7 @@ canvas.addEventListener('pointerup', e => {
       }
     }
   }
+  if (rulerDrag?.pointer === e.pointerId) { finishGuide(local(e)); return; }
   if (pinch) { if (!touches.size) pinch = null; return; }
   const g = gesture;
   if (!g || g.id !== e.pointerId) return;
@@ -623,6 +710,7 @@ canvas.addEventListener('pointerup', e => {
   render();
 });
 function interrupted(e: PointerEvent) {
+  if (rulerDrag?.pointer === e.pointerId) { rulerDrag = null; renderRulers(); }
   const wasTouch = touches.delete(e.pointerId);
   if (!wasTouch && penId !== e.pointerId && gesture?.id !== e.pointerId) return;
   touchTap = null;
@@ -1692,7 +1780,7 @@ function maskCommand(swap: boolean) {
   if (swap) {
     const data = currentDrawing(), other = structuredClone(project.editMask ? { contours: data.contours, annotations: data.annotations } : data.mask ?? { contours: [] });
     const active = { contours: structuredClone(contours), annotations: structuredClone(annotations()) };
-    undo.push({ ...snapshot(), other, otherExpected: JSON.stringify(active) }); redo.length = 0;
+    undo.push({ ...snapshot(), order: ++historyOrder, other, otherExpected: JSON.stringify(active) }); redo.length = 0; guideHistory().redo.length = 0;
     if (project.editMask) { data.contours = active.contours; data.annotations = active.annotations; }
     else data.mask = active;
     contours = other.contours; currentLayer().annotations = other.annotations ?? [];
@@ -1744,7 +1832,7 @@ const selectionAvailable = () => editable() && hasSelection();
 const viewItems: [string, string][] = [['nodes','노드'],['handles','핸들'],['baselines','기준선'],['metrics','메트릭'],['annotations','주석'],['glyphs','글리프 목록'],['sidebar','사이드 패널']];
 const menus: [string, MenuItem[]][] = [
   ['파일', [{ label: '프로젝트 관리…', action: clickCommand('project-menu') }, { label: '새 프로젝트', action: () => { settle(); projectFields(true); projectDialog.showModal(); } }, { label: '열기…', action: clickCommand('open-file') }, { label: '저장', action: clickCommand('save-file') }, null, { label: '프로젝트 백업…', action: () => downloadBackup(false) }, { label: '전체 프로젝트 백업…', action: () => downloadBackup(true) }, { label: '백업 열기…', action: () => $<HTMLInputElement>('backup-input').click() }, null, { label: '이미지 내보내기…', action: clickCommand('export-image') }, { label: '설정…', action: clickCommand('project-menu') }]],
-  ['편집', [{ label: '실행 취소', action: () => history(true), enabled: () => !!undo.length }, { label: '다시 실행', action: () => history(false), enabled: () => !!redo.length }, null,
+  ['편집', [{ label: '실행 취소', action: () => history(true), enabled: canUndo }, { label: '다시 실행', action: () => history(false), enabled: canRedo }, null,
     { label: '잘라내기', action: () => copySelection(true), enabled: selectionAvailable }, { label: '복사', action: () => copySelection(), enabled: selectionAvailable }, { label: '붙여넣기', action: () => pasteSelection(), enabled: () => editable() && !!clipboard.length }, { label: '복제', action: () => pasteSelection(copyContours(contours, nodeSelection())), enabled: selectionAvailable }, null,
     { label: '전체 선택', action: () => { clearSelection(); contours.forEach(c => selectContour(c)); render(); }, enabled: editable }, { label: '선택 해제', action: () => { clearSelection(); render(); } }, { label: '선택 반전', action: invertSelection, enabled: editable }, null, { label: '자유변형', action: () => { $<HTMLButtonElement>('select-tool').click(); freeTransform = true; render(); }, enabled: selectionAvailable }]],
   ['폰트', [{ label: '새 글리프…', action: showGlyph }, { label: '글리프 복제', action: duplicateGlyph }, { label: '글리프 삭제', action: removeGlyph, enabled: () => project.glyphs.length > 1 }, null,

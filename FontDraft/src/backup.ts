@@ -41,6 +41,7 @@ export function readBackup(text: string): Project[] {
       check(string(g.name) && Array.isArray(g.unicodes) && g.unicodes.every(u => Number.isInteger(u) && u >= 0 && u <= 0x10ffff && !(u >= 0xd800 && u <= 0xdfff)));
       drawing(g);
     }
+    check(p.guides === undefined || (Array.isArray(p.guides) && p.guides.every(g => object(g) && (g.axis === 'x' || g.axis === 'y') && Number.isFinite(g.value))));
     check(p.glyphs.some(g => g.id === p.activeGlyph));
     if (p.masters !== undefined) {
       check(Array.isArray(p.masters) && unique(p.masters));
