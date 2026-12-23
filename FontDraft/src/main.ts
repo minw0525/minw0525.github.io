@@ -26,7 +26,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       <label class="text-run-bar"><span>문자열</span><input id="text-run" aria-label="편집 문자열" placeholder="편집할 문자열" maxlength="200" /></label><button id="mobile-add-glyph" aria-label="글리프 추가">+</button><div id="annotation-notes"></div><svg id="canvas" role="application" aria-label="글리프 캔버스" tabindex="0"><g id="guides"></g><g id="drawing"></g><g id="preview"></g><g id="controls"></g><g id="annotations"></g><g id="brush-cursor"></g><rect id="marquee" hidden /></svg>
       <div class="toolbar"><button id="select-tool" class="active" title="선택" aria-label="선택" aria-pressed="true">↖</button><button id="pen-tool" title="펜" aria-label="펜" aria-pressed="false">♢</button><button id="brush-tool" title="브러시" aria-label="브러시" aria-pressed="false">●</button><button id="eraser-tool" title="지우개" aria-label="지우개" aria-pressed="false">▱</button><button id="rectangle-tool" title="사각형" aria-label="사각형" aria-pressed="false">□</button><button id="ellipse-tool" title="타원" aria-label="타원" aria-pressed="false">○</button><button id="knife-tool" title="나이프" aria-label="나이프" aria-pressed="false">╱</button><button id="overlap-tool" title="오버랩" aria-label="오버랩" aria-pressed="false">⋈</button><button id="annotation-tool" title="주석" aria-label="주석" aria-pressed="false">✎</button><button id="pan-tool" title="화면 이동" aria-label="화면 이동" aria-pressed="false">✥</button><span></span><button id="undo" title="실행 취소" aria-label="실행 취소">↶</button><button id="redo" title="다시 실행" aria-label="다시 실행">↷</button></div>
       <button id="finish-pen" hidden>열린 경로 완료</button>
-      <button id="modifier" aria-label="Shift modifier" aria-pressed="false"><span>⇧</span><small>Shift</small></button><button id="option-modifier" aria-label="Opt modifier" aria-pressed="false"><span>⌥</span><small>Opt</small></button>
+      <button id="modifier" aria-label="Shift modifier" aria-pressed="false"><span>⇧</span><small>Shift</small></button><button id="option-modifier" aria-label="Opt modifier" aria-pressed="false"><span>⌥</span><small>Opt</small></button><button id="command-modifier" aria-label="Cmd modifier" aria-pressed="false"><span>⌘</span><small>Cmd</small></button>
     </section>
     <section id="proof-panel" aria-label="실시간 미리보기 패널">
       <div id="proof-resize" role="separator" aria-label="미리보기 패널 높이" aria-orientation="horizontal" aria-valuemin="120" aria-valuemax="400" aria-valuenow="200" tabindex="0"></div>
@@ -89,6 +89,9 @@ const tips: Record<'brush' | 'eraser', Tip> = { brush: { size: 50, ratio: 0.45, 
 let penDraft: Contour | null = null;
 let message = '';
 let masterPanelMarkup = '';
+let keyCommand = false, commandLocked = false;
+const commandPointers = new Map<number, { x: number; y: number; time: number; used: boolean }>();
+const command = () => keyCommand || commandLocked || commandPointers.size > 0;
 let keyModifier = false, modifierLocked = false, keyOption = false, optionLocked = false;
 const modifierPointers = new Map<number, { x: number; y: number; time: number; used: boolean }>();
 const optionPointers = new Map<number, { x: number; y: number; time: number; used: boolean }>();
@@ -105,7 +108,7 @@ let touchTap: { time: number; starts: Map<number, Point>; count: number; valid: 
 let penId: number | null = null;
 let pinch: { center: Point; distance: number; view: View } | null = null;
 let lastTap: { id: string; time: number; point: Point; selection: Set<string> } | null = null;
-type Gesture = { id: number; start: Point; before: Contour[]; selection: Set<string>; segments?: Set<string>; handles?: Set<string>; view: View; hit: Hit | null; constrained?: boolean; penEdit?: Hit; additive: boolean; moved: boolean; kind: 'edit' | 'pan' | 'box' | 'draw' | 'glyph' | 'free'; free?: { index: number; pivot: Point; start: Point };  slot?: number; drawTool?: Tool; points?: StrokePoint[]; tip?: Tip; preview?: Contour[]; penBefore?: Contour | null; closePen?: boolean; end?: Point };
+type Gesture = { id: number; start: Point; before: Contour[]; selection: Set<string>; segments?: Set<string>; handles?: Set<string>; view: View; hit: Hit | null; contourBox?: boolean; constrained?: boolean; penEdit?: Hit; additive: boolean; moved: boolean; kind: 'edit' | 'pan' | 'box' | 'draw' | 'glyph' | 'free'; free?: { index: number; pivot: Point; start: Point };  slot?: number; drawTool?: Tool; points?: StrokePoint[]; tip?: Tip; preview?: Contour[]; penBefore?: Contour | null; closePen?: boolean; end?: Point };
 let gesture: Gesture | null = null;
 
 function local(event: { clientX: number; clientY: number }): Point {
@@ -253,8 +256,9 @@ function render() {
   if (coordinate) for (const axis of ['x', 'y'] as const) { const input = $<HTMLInputElement>(`node-${axis}`); input.setAttribute('aria-label', `${coordinate.part ? '핸들' : '노드'} ${axis.toUpperCase()}`); if (document.activeElement !== input) input.value = String(Number(coordinate.point[axis].toFixed(3))); }
   document.querySelectorAll<HTMLButtonElement>('[data-nudge]').forEach(b => b.disabled = !hasSelection() || !!gesture);
   $<HTMLButtonElement>('delete-selection').disabled = !hasSelection() || !!gesture || !!penDraft;
-  $<HTMLButtonElement>('undo').disabled = (!undo.length && !busy) || !!gesture;
-  $<HTMLButtonElement>('redo').disabled = !redo.length || !!gesture || busy;
+  $<HTMLButtonElement>('undo').disabled = (!canUndo() && !busy) || !!gesture;
+  $<HTMLButtonElement>('redo').disabled = !canRedo() || !!gesture || busy;
+  $('command-modifier').setAttribute('aria-pressed', String(command()));
   $('modifier').setAttribute('aria-pressed', String(modifier()));
   $('option-modifier').setAttribute('aria-pressed', String(option()));
   $('option-modifier').querySelector('small')!.textContent = optionLocked ? 'Opt · 고정' : 'Opt';
@@ -453,13 +457,14 @@ canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
   const pan = tool === 'pan' || e.button === 1;
   if (strokes.length && !pan && tool !== 'brush' && tool !== 'eraser') return;
-  if (!pan && freeTransform && hasSelection()) {
+  const contourBox = !pan && tool === 'select' && (command() || e.metaKey);
+  if (!pan && !contourBox && freeTransform && hasSelection()) {
     const handles = transformHandles(), index = handles.findIndex(h => distance(screenPoint(h.point, view), point) < 16);
     if (index >= 0) { const h = handles[index]; gesture = { id: e.pointerId, start: point, before: structuredClone(contours), selection: new Set(selected), segments: new Set(selectedSegments), handles: new Set(selectedHandles), view: { ...view }, hit: null, additive: false, moved: false, kind: 'free', free: { index, pivot: h.pivot, start: glyphPoint(point, view) } }; return; }
   }
-  const hit = pan || tool !== 'select' ? null : (visibleHit(point, selected) ?? segmentHit(contours, glyphPoint(point, view), 10 / view.scale));
+  const hit = pan || contourBox || tool !== 'select' ? null : (visibleHit(point, selected) ?? segmentHit(contours, glyphPoint(point, view), 10 / view.scale));
   const beforeSelection = new Set(selected), beforeSegments = new Set(selectedSegments), beforeHandles = new Set(selectedHandles), additive = modifier() || e.shiftKey;
-  const slot = !pan && tool === 'select' ? slotAt(point) : -1;
+  const slot = !pan && !contourBox && tool === 'select' ? slotAt(point) : -1;
   if (!hit && slot >= 0 && (slot !== activeSlot || !runLayout()[slot]?.glyph)) {
     gesture = { id: e.pointerId, start: point, before: structuredClone(contours), selection: beforeSelection, segments: beforeSegments, handles: beforeHandles, view: { ...view }, hit: null, additive, moved: false, kind: 'glyph', slot }; return;
   }
@@ -495,7 +500,7 @@ canvas.addEventListener('pointerdown', e => {
       }
     } else if (!additive) clearSelection();
   }
-  gesture = { id: e.pointerId, start: point, before: structuredClone(contours), selection: beforeSelection, segments: beforeSegments, handles: beforeHandles, view: { ...view }, hit, additive, constrained: option() || e.altKey, moved: false, kind: pan ? 'pan' : hit ? 'edit' : 'box' };
+  gesture = { id: e.pointerId, start: point, before: structuredClone(contours), selection: beforeSelection, segments: beforeSegments, handles: beforeHandles, view: { ...view }, hit, additive, contourBox, constrained: option() || e.altKey, moved: false, kind: pan ? 'pan' : hit ? 'edit' : 'box' };
   render();
 });
 
@@ -507,10 +512,21 @@ function updateMarquee(g: Gesture, point: Point) {
     for (const [key, value] of Object.entries({ x, y, width: Math.abs(dx), height: Math.abs(dy) })) box.setAttribute(key, String(value));
     selected = g.additive ? new Set(g.selection) : new Set();
     selectedSegments = g.additive ? new Set(g.segments) : new Set(); selectedHandles = g.additive ? new Set(g.handles) : new Set();
-    for (const c of contours) for (const n of c.nodes) {
-      const p = screenPoint(n, view);
-      if (!hiddenViews.has('nodes') && p.x >= x && p.x <= x + Math.abs(dx) && p.y >= y && p.y <= y + Math.abs(dy)) selected.add(n.id);
-      for (const part of ['incoming', 'outgoing'] as const) if (n[part] && !hiddenViews.has('handles')) { const h = screenPoint(n[part]!, view); if (h.x >= x && h.x <= x + Math.abs(dx) && h.y >= y && h.y <= y + Math.abs(dy)) selectedHandles.add(handleKey(n.id, part)); }
+    const inside = (point: Point) => {
+      const p = screenPoint(point, view);
+      return p.x >= x && p.x <= x + Math.abs(dx) && p.y >= y && p.y <= y + Math.abs(dy);
+    };
+    for (const c of contours) {
+      if (g.contourBox) {
+        if (c.nodes.some(inside)) selectContour(c);
+        continue;
+      }
+      for (const n of c.nodes) {
+        if (!hiddenViews.has('nodes') && inside(n)) selected.add(n.id);
+        for (const part of ['incoming', 'outgoing'] as const) {
+          if (n[part] && !hiddenViews.has('handles') && inside(n[part])) selectedHandles.add(handleKey(n.id, part));
+        }
+      }
     }
 }
 
@@ -631,10 +647,10 @@ document.addEventListener('touchmove', e => {
 }, { passive: false });
 document.addEventListener('contextmenu', e => { if (!(e.target as Element).closest('input, textarea')) e.preventDefault(); });
 document.addEventListener('selectstart', e => { if (!(e.target as Element).closest('input, textarea')) e.preventDefault(); });
-for (const id of ['modifier', 'option-modifier']) {
+for (const id of ['modifier', 'option-modifier', 'command-modifier']) {
   const mod = $<HTMLButtonElement>(id);
-  const pointers = id === 'modifier' ? modifierPointers : optionPointers;
-  const toggle = () => { if (id === 'modifier') modifierLocked = !modifierLocked; else optionLocked = !optionLocked; };
+  const pointers = id === 'modifier' ? modifierPointers : id === 'command-modifier' ? commandPointers : optionPointers;
+  const toggle = () => { if (id === 'modifier') modifierLocked = !modifierLocked; else if (id === 'command-modifier') commandLocked = !commandLocked; else optionLocked = !optionLocked; };
   mod.addEventListener('touchstart', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   mod.title = '짧게 탭: 고정/해제 · 누른 채 조작: 일시 적용';
   document.addEventListener('pointerdown', e => {
@@ -674,16 +690,17 @@ window.addEventListener('keydown', e => {
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); clearSelection(); contours.forEach(c => selectContour(c)); render(); return; }
   if (e.key === 'Shift') { keyModifier = true; render(); }
+  if (e.key === 'Meta') { keyCommand = true; render(); }
   if (e.key === 'Alt') { keyOption = true; render(); }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); history(!e.shiftKey); }
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSelection(); return; }
-  if (e.key === 'Escape') { freeTransform = false; cancel(); modifierLocked = false; optionLocked = false; penDraft = null; clearSelection(); message = ''; render(); }
+  if (e.key === 'Escape') { freeTransform = false; cancel(); modifierLocked = false; optionLocked = false; commandLocked = false; penDraft = null; clearSelection(); message = ''; render(); }
   if (e.key === 'Enter' && tool === 'pen' && !gesture) finishPen();
   const directions: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
   if (directions[e.key]) { e.preventDefault(); const [x, y] = directions[e.key]; nudge(x * ((e.shiftKey || modifier()) ? 10 : 1), y * ((e.shiftKey || modifier()) ? 10 : 1), option() || e.altKey); }
 });
-window.addEventListener('keyup', e => { if (e.key === 'Shift') keyModifier = false; if (e.key === 'Alt') keyOption = false; render(); });
-function resetInput() { cursor = null; cancel(); keyModifier = false; modifierLocked = false; modifierPointers.clear(); keyOption = false; optionLocked = false; optionPointers.clear(); touches.clear(); touchTap = null; pinch = null; penId = null; render(); }
+window.addEventListener('keyup', e => { if (e.key === 'Shift') keyModifier = false; if (e.key === 'Alt') keyOption = false; if (e.key === 'Meta') keyCommand = false; render(); });
+function resetInput() { cursor = null; cancel(); keyModifier = false; modifierLocked = false; modifierPointers.clear(); keyOption = false; optionLocked = false; optionPointers.clear(); keyCommand = commandLocked = false; commandPointers.clear(); touches.clear(); touchTap = null; pinch = null; penId = null; render(); }
 window.addEventListener('blur', resetInput);
 document.addEventListener('visibilitychange', () => { if (document.hidden) resetInput(); });
 window.addEventListener('resize', resetInput);
@@ -1427,7 +1444,7 @@ const inspector = document.querySelector<HTMLElement>('.inspector')!;
 const sidebar = document.createElement('div'); sidebar.className = 'sidebar';
 inspector.before(sidebar); sidebar.append(inspector);
 const editingKeys = document.createElement('section'); editingKeys.id = 'editing-keys'; editingKeys.setAttribute('aria-label', '편집 키');
-editingKeys.append($('modifier'), $('option-modifier'), $('delete-selection'), inspector.querySelector('.nudge')!);
+editingKeys.append($('modifier'), $('option-modifier'), $('command-modifier'), $('delete-selection'), inspector.querySelector('.nudge')!);
 sidebar.append(editingKeys);
 for (const panel of inspector.querySelectorAll<HTMLElement>('.inspector-panel')) {
   const heading = panel.querySelector<HTMLElement>('h2')!;

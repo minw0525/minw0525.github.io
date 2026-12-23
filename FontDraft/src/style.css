@@ -440,12 +440,13 @@ header #preview-mode, header #save-file { flex-shrink: 0; }
 /* Editing keys occupy their own row; only the inspector above them scrolls. */
 .sidebar { display: flex; flex-direction: column; width: 208px; flex-shrink: 0; min-height: 0; border-left: 1px solid #d9d9d9; background: #f5f5f5; }
 .sidebar .inspector { flex: 1; min-height: 0; width: 100%; border-left: 0; }
-#editing-keys { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 12px; border-top: 1px solid #ccc; background: #eee; }
-#editing-keys button { position: static; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 52px; min-width: 52px; min-height: 52px; margin: 0; padding: 4px; gap: 2px; border: 1px solid #c9c9c9; border-radius: 4px; background: #fafafa; color: #444; box-shadow: 0 1px 0 #0000000d; touch-action: none; }
+#editing-keys { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 12px 8px; border-top: 1px solid #ccc; background: #eee; }
+#editing-keys button { position: static; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 52px; min-width: 0; min-height: 52px; margin: 0; padding: 4px; gap: 2px; border: 1px solid #c9c9c9; border-radius: 4px; background: #fafafa; color: #444; box-shadow: 0 1px 0 #0000000d; touch-action: none; }
 #editing-keys button:hover:not(:disabled) { background: #fff; border-color: #aaa; }
 #editing-keys button:active:not(:disabled), #editing-keys button[aria-pressed=true] { background: #dce7f2; border-color: #799cbd; color: #234f82; box-shadow: none; }
 #editing-keys button:disabled { opacity: .4; }
 #editing-keys button span { display: flex; }
+#editing-keys #command-modifier span { font-size: 20px; line-height: 22px; }
 #editing-keys button small { font: 10px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; }
 #editing-keys svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #editing-keys .nudge { grid-column: 1 / -1; width: 100%; margin: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, 52px); gap: 4px; }
@@ -456,7 +457,8 @@ header #preview-mode, header #save-file { flex-shrink: 0; }
   .sidebar .inspector { display: none; }
   #editing-keys { grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 8px; }
   #editing-keys button { min-width: 44px; }
-  #editing-keys > button { grid-row: 2; }
+  #editing-keys > button { grid-row: auto; }
+  #editing-keys > button:nth-child(3) { grid-column: 1; }
   #editing-keys .nudge { grid-column: 4 / -1; grid-row: 1 / 3; }
 }
 
