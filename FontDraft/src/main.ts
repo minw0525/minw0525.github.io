@@ -1588,15 +1588,9 @@ function placeholderText(ch: string, width: number, v: View) {
     if (!value) { placeholderContext.font = '1000px sans-serif'; value = placeholderContext.measureText(text); placeholderMeasurements.set(text, value); }
     return value;
   };
-  const m = metrics(), reference = /^[a-z]$/.test(ch) ? 'x' : /^[A-Z]$/.test(ch) ? 'H' : ch;
-  const bounds = measure(ch), height = measure(reference).actualBoundingBoxAscent;
-  const target = reference === 'x' ? m.xHeight : m.capHeight;
-  let ratio = Math.max(1, Math.min(target, m.ascender)) / Math.max(1, height);
-  if (m.descender < 0 && bounds.actualBoundingBoxDescent > 0) ratio = Math.min(ratio, -m.descender / bounds.actualBoundingBoxDescent);
-  const inkWidth = bounds.actualBoundingBoxLeft + bounds.actualBoundingBoxRight;
-  ratio = Math.min(ratio, Math.max(1, width) / Math.max(1, inkWidth));
+  const bounds = measure(ch), ratio = project.upm / 1000;
   const x = v.x + (width / 2 + (bounds.actualBoundingBoxLeft - bounds.actualBoundingBoxRight) * ratio / 2) * v.scale;
-  return `<text class="glyph-placeholder" x="${x}" y="${v.y}" font-size="${1000 * ratio * v.scale}" aria-hidden="true">${escapeXML(ch)}</text>`;
+  return `<text class="glyph-placeholder" x="${x}" y="${v.y}" dominant-baseline="alphabetic" font-size="${project.upm * v.scale}" aria-hidden="true">${escapeXML(ch)}</text>`;
 }
 function renderNeighbors() {
   const slots = runLayout(), origin = slots[activeSlot]?.x ?? 0;

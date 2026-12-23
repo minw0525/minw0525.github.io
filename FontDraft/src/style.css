@@ -241,7 +241,7 @@ header { height: 56px; padding: 0 16px; gap: 12px; background: #f7f7f7; }
 .text-run-bar input { min-width: 0; flex: 1; height: 32px; border: 0; background: transparent; font: 14px -apple-system, sans-serif; }
 .neighbor-fill { fill: #000; stroke: none; }
 .preview-mode .neighbor-fill { fill: #000; stroke: none; }
-.glyph-placeholder { fill: #bbb; font-family: sans-serif; font-weight: 400; font-style: normal; pointer-events: none; }
+.glyph-placeholder { fill: #bbb; opacity:0.5; font-weight: 400; font-style: normal; pointer-events: none; }
 .toolbar { top: 0; left: 0; right: 0; flex-direction: row; align-items: center; height: 48px; max-height: none; border: 0; border-bottom: 1px solid #d5d5d5; border-radius: 0; padding: 2px 8px; overflow-x: auto; overflow-y: hidden; }
 .toolbar > span { width: 1px; height: 24px; flex-shrink: 0; margin: 0 6px; }
 .canvas-heading { top: 48px; left: 12px; right: 12px; }
